@@ -64,8 +64,8 @@ PANDUAN = """
   Dengan login (menu 2)
      Untuk channel, grup, dan chat yang ada di akun Anda. Bisa juga mencari
      kata kunci di semua channel dan grup sekaligus.
-     1. Buka https://my.telegram.org, pilih API development tools, lalu buat
-        aplikasi untuk mendapat api_id dan api_hash. Cukup sekali.
+     1. Buka https://my.telegram.org/apps, login, lalu buat aplikasi untuk
+        mendapat api_id dan api_hash. Cukup sekali.
      2. Masukkan api_id, api_hash, nomor HP, dan kode dari Telegram.
 
   Berhenti      Tekan Ctrl+C. Data yang sudah terkumpul masuk ke Excel.
@@ -1041,7 +1041,7 @@ class AkunTelegram:
                 kiriman = self.minta(lambda: self.klien.send_code_request(nomor))
             except errors.ApiIdInvalidError:
                 FILE_API.unlink(missing_ok=True)
-                raise GagalRamah("api_id atau api_hash salah. Salin lagi dari https://my.telegram.org.")
+                raise GagalRamah("api_id atau api_hash salah. Salin lagi dari https://my.telegram.org/apps")
             except (errors.PhoneNumberInvalidError, errors.PhoneNumberUnoccupiedError):
                 raise GagalRamah("Nomor HP itu tidak dikenali Telegram. Cek lagi nomornya.")
             except errors.PhoneNumberBannedError:
@@ -1159,8 +1159,8 @@ def ambil_api():
     except (OSError, ValueError, KeyError, TypeError):
         pass
     layar.tulis("  Butuh api_id dan api_hash milik Anda sendiri, gratis:")
-    layar.tulis("  1. Buka https://my.telegram.org dan login dengan nomor Telegram Anda.")
-    layar.tulis("  2. Pilih API development tools, lalu isi App title dan Short name bebas.")
+    layar.tulis("  1. Buka https://my.telegram.org/apps dan login dengan nomor Telegram Anda.")
+    layar.tulis("  2. Isi App title dan Short name bebas, lalu buat aplikasinya.")
     layar.tulis("  3. Salin App api_id dan App api_hash ke sini.")
     layar.tulis()
     api_id = tanya("api_id", "", baca_api_id)

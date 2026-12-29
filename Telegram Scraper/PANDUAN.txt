@@ -19,9 +19,9 @@ TANPA LOGIN
 
 DENGAN LOGIN
 ------------
-1. Buka https://my.telegram.org dan login dengan nomor Telegram Anda. Pilih
-   API development tools, isi App title dan Short name bebas, lalu salin
-   api_id dan api_hash. Langkah ini cukup sekali.
+1. Buka https://my.telegram.org/apps dan login dengan nomor Telegram Anda.
+   Isi App title dan Short name bebas, lalu salin api_id dan api_hash.
+   Langkah ini cukup sekali.
 2. Klik dua kali run.bat, lalu ketik 2.
 3. Masukkan api_id, api_hash, nomor HP, dan kode yang dikirim Telegram.
    Kalau memakai verifikasi dua langkah, masukkan juga password-nya.

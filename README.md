@@ -42,7 +42,7 @@ Telegram Scraper bisa menyaring postingan berdasarkan teks dan link.
 
 Login membuka channel privat, grup, dan chat yang ada di akun Anda. Kata kunci juga bisa dicari di semua channel dan grup sekaligus.
 
-1. Buka https://my.telegram.org, pilih **API development tools**, lalu buat aplikasi untuk mendapat `api_id` dan `api_hash`.
+1. Buka https://my.telegram.org/apps, login, lalu buat aplikasi untuk mendapat `api_id` dan `api_hash`.
 2. Pilih menu 2 di Telegram Scraper, lalu masukkan keduanya, nomor HP, dan kode dari Telegram.
 
 Login Telegram tidak disimpan di komputer. Akun dikeluarkan saat aplikasi ditutup.

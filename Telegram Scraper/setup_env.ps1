@@ -240,29 +240,29 @@ try {
     }
 
     # Step 5: Check & install required Python packages
-    $depsOk = (Invoke-QuietProcess -FilePath $VenvPython -Arguments @("-c", "import openpyxl")) -eq 0
+    $depsOk = (Invoke-QuietProcess -FilePath $VenvPython -Arguments @("-c", "import openpyxl, telethon")) -eq 0
     if (-not $depsOk) {
         if ($CheckOnly) {
-            Write-Err "Library openpyxl belum terpasang (mode CheckOnly)."
+            Write-Err "Library openpyxl/telethon belum terpasang (mode CheckOnly)."
             exit 3
         }
-        Write-Info "Memasang library yang dibutuhkan (openpyxl)..."
+        Write-Info "Memasang library yang dibutuhkan (openpyxl, telethon)..."
         if (Test-Path -LiteralPath $ReqFile) {
             & $VenvPython -m pip install --disable-pip-version-check -r $ReqFile
         } else {
-            & $VenvPython -m pip install --disable-pip-version-check openpyxl
+            & $VenvPython -m pip install --disable-pip-version-check openpyxl telethon
         }
         if ($LASTEXITCODE -ne 0) {
             throw "Gagal memasang library Python. Cek koneksi internet lalu coba lagi."
         }
 
-        $depsOk = (Invoke-QuietProcess -FilePath $VenvPython -Arguments @("-c", "import openpyxl")) -eq 0
+        $depsOk = (Invoke-QuietProcess -FilePath $VenvPython -Arguments @("-c", "import openpyxl, telethon")) -eq 0
         if (-not $depsOk) {
             throw "Library sudah dipasang tetapi belum bisa di-import."
         }
         Write-Ok "Library Python berhasil dipasang."
     } else {
-        Write-Ok "Library Python (openpyxl) siap."
+        Write-Ok "Library Python (openpyxl, telethon) siap."
     }
 
     exit 0

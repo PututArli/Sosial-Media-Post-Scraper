@@ -1,17 +1,40 @@
 PANDUAN PEMAKAIAN - TELEGRAM POST SCRAPER
 =========================================
 
-Aplikasi ini mengambil postingan channel publik Telegram berdasarkan rentang
-tanggal, lalu menyimpannya ke Excel (.xlsx). Tidak perlu login.
+Aplikasi ini mengambil postingan Telegram berdasarkan rentang tanggal, lalu
+menyimpannya ke Excel (.xlsx).
+
+  Tanpa login  : channel publik.
+  Dengan login : semua channel, grup, dan chat yang ada di akun Anda.
 
 
-CARA PAKAI
-----------
+TANPA LOGIN
+-----------
 1. Klik dua kali run.bat.
 2. Ketik 1, lalu jawab 7 pertanyaan: channel, tanggal (YYYY-MM-DD), kata
    kunci, urutan, isi judul, kolom detail, dan folder.
 3. Ketik y untuk mulai.
    Nama file: laporan_telegram_<channel>_<tgl_mulai>_sd_<tgl_akhir>.xlsx
+
+
+DENGAN LOGIN
+------------
+1. Buka https://my.telegram.org dan login dengan nomor Telegram Anda. Pilih
+   API development tools, isi App title dan Short name bebas, lalu salin
+   api_id dan api_hash. Langkah ini cukup sekali.
+2. Klik dua kali run.bat, lalu ketik 2.
+3. Masukkan api_id, api_hash, nomor HP, dan kode yang dikirim Telegram.
+   Kalau memakai verifikasi dua langkah, masukkan juga password-nya.
+4. Pilih 1 untuk mengambil dari satu chat, atau 2 untuk mencari kata kunci di
+   semua channel dan grup.
+
+Pencarian di semua chat punya dua cara:
+  Cepat   memakai pencarian Telegram. Potongan kata dan link di balik tulisan
+          bisa terlewat.
+  Teliti  membaca semua pesan pada rentang tanggal. Bisa lama.
+
+Chat pribadi hanya diambil kalau Anda memilihnya sendiri dari daftar.
+Hasilnya mendapat kolom tambahan: Nama Chat dan Pengirim.
 
 
 KATA KUNCI
@@ -28,8 +51,8 @@ Mau mencari kata lain di channel dan tanggal yang sama? Jalankan lagi dengan
 kata kunci baru. Data yang sudah diambil dipakai lagi.
 
 
-YANG TIDAK BISA DIAMBIL
------------------------
+YANG TIDAK BISA DIAMBIL TANPA LOGIN
+-----------------------------------
 - Grup, akun orang, dan bot.
 - Channel privat (link berawalan t.me/+).
 - Channel publik yang mematikan pratinjau web. Untuk mengecek, buka
@@ -47,9 +70,17 @@ CATATAN
 -------
 - Pemakaian pertama butuh internet untuk memasang komponen.
 - Berhenti: tekan Ctrl+C. Data yang terkumpul tetap dibuatkan Excel. Untuk
-  melanjutkan, isi channel dan tanggal yang sama.
+  melanjutkan tanpa login, isi channel dan tanggal yang sama. Pengambilan
+  dengan login selalu mulai dari awal.
 - Album foto dihitung satu postingan.
 - Pesan sistem seperti "Channel created" tidak ikut diambil.
 - Jumlah dilihat dan reaksi mengikuti angka di web Telegram, yang dibulatkan
   untuk angka besar. Contoh: 1.66M ditulis 1.660.000.
-- Folder checkpoint menyimpan progres dan tidak berisi data login.
+- Folder checkpoint menyimpan progres mode tanpa login. Pesan yang diambil
+  dengan login hanya disimpan di file Excel.
+- Login tidak disimpan di komputer. Saat aplikasi ditutup, akun dikeluarkan.
+  Kalau komputer mati mendadak, buka Telegram > Pengaturan > Perangkat, lalu
+  akhiri sesi telegram_post_scraper.
+- File api_telegram.json berisi api_id dan api_hash. Jangan dibagikan.
+- Jangan berikan kode login ke siapa pun.
+- Grup dan channel privat bukan informasi publik. Hati-hati membagikan Excel-nya.

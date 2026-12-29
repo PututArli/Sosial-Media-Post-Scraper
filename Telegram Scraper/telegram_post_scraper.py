@@ -1,6 +1,10 @@
 import argparse
+import asyncio
+import ctypes
+import getpass
 import importlib
 import json
+import logging
 import os
 import random
 import re
@@ -8,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from dataclasses import dataclass
@@ -21,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 NAMA_APP = "telegram_post_scraper"
 FOLDER_APP = Path(__file__).resolve().parent
 FOLDER_CHECKPOINT = FOLDER_APP / "checkpoint"
+FILE_API = FOLDER_APP / "api_telegram.json"
 FILE_ERROR = FOLDER_APP / "telegram_post_scraper_error.log"
 SITUS = "https://t.me"
 AGEN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
@@ -35,6 +41,14 @@ DETIK_SIMPAN = 10
 BATAS_GAGAL = 6
 BATAS_KENA_LIMIT = 5
 BATAS_HYPERLINK = 65000
+JEDA_AKUN = 1.0
+UKURAN_HALAMAN_AKUN = 100
+JUMLAH_CHAT_DITAMPILKAN = 20
+SEMUA_CHAT = "Semua channel dan grup"
+PESAN_GAGAL_KELUAR = (
+    "Akun belum bisa dikeluarkan dari server. Buka Telegram > Pengaturan > Perangkat, "
+    "lalu akhiri sesi telegram_post_scraper."
+)
 TAG_KOSONG = {
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 }
@@ -44,19 +58,23 @@ NAMA_BULAN = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ]
 PANDUAN = """
-  1. Pilih menu 1, lalu isi channel dan tanggal.
-     Channel boleh ditulis @namachannel atau https://t.me/namachannel.
-  2. Tunggu sampai selesai. Tidak perlu login dan tidak ada browser yang terbuka.
-  3. File Excel tersimpan di folder yang Anda pilih.
+  Tanpa login (menu 1)
+     Untuk channel publik. Isi @namachannel dan tanggalnya, lalu tunggu.
+
+  Dengan login (menu 2)
+     Untuk channel, grup, dan chat yang ada di akun Anda. Bisa juga mencari
+     kata kunci di semua channel dan grup sekaligus.
+     1. Buka https://my.telegram.org, pilih API development tools, lalu buat
+        aplikasi untuk mendapat api_id dan api_hash. Cukup sekali.
+     2. Masukkan api_id, api_hash, nomor HP, dan kode dari Telegram.
 
   Berhenti      Tekan Ctrl+C. Data yang sudah terkumpul masuk ke Excel.
-  Lanjutkan     Isi channel dan tanggal yang sama.
-  Kata kunci    Menyaring teks dan link. Ganti kata kunci tidak perlu mengambil
-                ulang, asal channel dan tanggalnya sama.
-  Judul saja    Mengambil baris pertama, tanpa link dan hashtag di belakangnya.
+  Lanjutkan     Hanya untuk menu 1. Isi channel dan tanggal yang sama.
+  Kata kunci    Menyaring teks dan link. Tulisan di dalam gambar tidak terbaca.
 
-  Yang tidak bisa diambil: grup, channel privat, dan channel yang mematikan
-  pratinjau web. Aplikasi akan memberi tahu kalau channel-nya termasuk itu.
+  Login tidak disimpan di komputer. Saat aplikasi ditutup, akun dikeluarkan,
+  jadi Anda perlu memasukkan kode lagi lain kali.
+  Jangan berikan kode login atau api_hash ke siapa pun.
 """
 
 
@@ -77,6 +95,9 @@ class Pengaturan:
     bersihkan: bool = True
     detail: bool = False
     kata_kunci: tuple = ()
+    akun: bool = False
+    nama_chat: str = ""
+    teliti: bool = True
     folder: Path = FOLDER_APP
 
 
@@ -141,9 +162,9 @@ def jalankan_perintah(argumen):
         return False
 
 
-def siapkan_paket():
+def siapkan_paket(*tambahan):
     kurang = []
-    for paket in ("openpyxl",):
+    for paket in ("openpyxl", *tambahan):
         try:
             importlib.import_module(paket)
         except ImportError:
@@ -243,6 +264,13 @@ def baca_kata_kunci(masukan):
     kata_kunci = tuple(dict.fromkeys(kata.lower() for kata in potongan if kata))
     if any(not re.search(r"[^\W_]", kata) for kata in kata_kunci):
         raise ValueError("Kata kunci harus berisi huruf atau angka. Pisahkan beberapa kata dengan koma")
+    return kata_kunci
+
+
+def baca_kata_wajib(masukan):
+    kata_kunci = baca_kata_kunci(masukan)
+    if not kata_kunci:
+        raise ValueError("Kata kunci wajib diisi")
     return kata_kunci
 
 
@@ -708,6 +736,11 @@ def langkah(nomor, judul, *penjelasan):
     layar.tulis()
 
 
+def urutan_posting(posting):
+    nomor = posting.get("nomor") or posting["tautan"].rsplit("/", 1)[-1]
+    return datetime.fromisoformat(posting["waktu"]), int(nomor)
+
+
 def ekspor_excel(atur, postingan):
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -717,10 +750,19 @@ def ekspor_excel(atur, postingan):
     lembar = buku.active
     lembar.title = "Data"
     judul_kolom = ["No", "Judul", "Link Postingan", "Tanggal Publish"]
+    lebar = [6, 20, 20, 18]
+    tambahan = []
+    if atur.akun:
+        tambahan += [("Nama Chat", "chat", 28), ("Pengirim", "pengirim", 24)]
     if atur.detail:
-        judul_kolom += ["Jenis", "Jumlah Dilihat", "Jumlah Reaksi", "Diteruskan Dari", "Link di Postingan"]
+        tambahan += [
+            ("Jenis", "jenis", 14), ("Jumlah Dilihat", "dilihat", 17), ("Jumlah Reaksi", "reaksi", 17),
+            ("Diteruskan Dari", "asal", 26), ("Link di Postingan", "link", 50),
+        ]
     if atur.kata_kunci:
-        judul_kolom.append("Kata Kunci")
+        tambahan.append(("Kata Kunci", "kata", 22))
+    judul_kolom += [nama for nama, _, _ in tambahan]
+    lebar += [ukuran for _, _, ukuran in tambahan]
     lembar.append(judul_kolom)
     for sel in lembar[1]:
         sel.font = Font(bold=True, color="FFFFFF")
@@ -729,8 +771,7 @@ def ekspor_excel(atur, postingan):
     lembar.row_dimensions[1].height = 26
 
     tengah = Alignment(horizontal="center", vertical="center")
-    lebar = [6, 20, 20, 18] + ([14, 17, 17, 26, 50] if atur.detail else []) + [22]
-    urut = sorted(postingan.values(), key=lambda p: (p["waktu"], int(p["tautan"].rsplit("/", 1)[-1])), reverse=atur.terbaru_dulu)
+    urut = sorted(postingan.values(), key=urutan_posting, reverse=atur.terbaru_dulu)
     daftar_judul = []
     for nomor, posting in enumerate(urut, 1):
         baris = nomor + 1
@@ -742,39 +783,39 @@ def ekspor_excel(atur, postingan):
         sel.value = ILLEGAL_CHARACTERS_RE.sub("", judul)[:32767]
         sel.data_type = "s"
         sel.alignment = Alignment(wrap_text=True, vertical="center")
-        alamat = f"{SITUS}/{posting['tautan']}"
-        sel = lembar.cell(baris, 3, alamat)
-        if nomor <= BATAS_HYPERLINK:
-            sel.hyperlink = alamat
-        sel.font = Font(color="0563C1", underline="single")
+        alamat = f"{SITUS}/{posting['tautan']}" if posting["tautan"] else ""
+        sel = lembar.cell(baris, 3, alamat or None)
+        if alamat:
+            if nomor <= BATAS_HYPERLINK:
+                sel.hyperlink = alamat
+            sel.font = Font(color="0563C1", underline="single")
         sel.alignment = Alignment(vertical="center")
         tanggal = lembar.cell(baris, 4, tanggal_wib(posting))
         tanggal.number_format = r"dd\/mm\/yyyy"
         tanggal.alignment = tengah
-        if atur.detail:
-            for kolom, kunci in enumerate(("jenis", "dilihat", "reaksi", "asal", "link"), 5):
-                nilai = "\n".join(posting["link"])[:32767] if kunci == "link" else posting[kunci]
-                sel = lembar.cell(baris, kolom)
-                if isinstance(nilai, str):
-                    sel.value = ILLEGAL_CHARACTERS_RE.sub("", nilai) or None
-                    if nilai:
-                        sel.data_type = "s"
-                else:
+        for kolom, (_, kunci, _) in enumerate(tambahan, 5):
+            if kunci == "link":
+                nilai = "\n".join(posting["link"])
+            elif kunci == "kata":
+                nilai = ", ".join(cari_kata(posting, atur.kata_kunci))
+            else:
+                nilai = posting[kunci]
+            sel = lembar.cell(baris, kolom)
+            if isinstance(nilai, str):
+                nilai = ILLEGAL_CHARACTERS_RE.sub("", nilai)[:32767]
+                if nilai:
                     sel.value = nilai
-                sel.alignment = Alignment(
-                    horizontal="left" if kunci == "link" else "center", vertical="center", wrap_text=kunci in ("asal", "link"),
-                )
-                if isinstance(nilai, int):
-                    sel.number_format = "#,##0"
-        if atur.kata_kunci:
-            sel = lembar.cell(baris, len(judul_kolom))
-            sel.value = ", ".join(cari_kata(posting, atur.kata_kunci))
-            sel.data_type = "s"
-            sel.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    sel.data_type = "s"
+            elif nilai is not None:
+                sel.value = nilai
+                sel.number_format = "#,##0"
+            sel.alignment = Alignment(
+                horizontal="left" if kunci == "link" else "center", vertical="center", wrap_text=isinstance(nilai, str),
+            )
         lebar[1] = max(lebar[1], min(80, max(map(len, judul.split("\n"))) + 2))
         lebar[2] = max(lebar[2], len(alamat) + 2)
     for indeks in range(len(judul_kolom)):
-        lembar.column_dimensions["ABCDEFGHIJ"[indeks]].width = lebar[indeks]
+        lembar.column_dimensions["ABCDEFGHIJKL"[indeks]].width = lebar[indeks]
     for baris, judul in enumerate(daftar_judul, 2):
         jumlah = sum(len(potongan) // max(1, int(lebar[1] * 0.9)) + 1 for potongan in judul.split("\n"))
         if atur.detail:
@@ -811,13 +852,15 @@ def ekspor_excel(atur, postingan):
     raise OSError("Tidak ada folder yang bisa dipakai untuk menyimpan Excel")
 
 
-def isi_formulir():
-    langkah(
-        1, "Channel Telegram",
-        "Channel publik mana yang postingannya mau diambil?",
-        "Contoh: @namachannel atau https://t.me/namachannel",
-    )
-    username = tanya("Channel", "", baca_username)
+def isi_formulir(sumber=None):
+    if not sumber:
+        langkah(
+            1, "Channel Telegram",
+            "Channel publik mana yang postingannya mau diambil?",
+            "Contoh: @namachannel atau https://t.me/namachannel",
+        )
+        sumber = {"username": tanya("Channel", "", baca_username)}
+    wajib_kata = sumber.get("nama_chat") == SEMUA_CHAT
     langkah(
         2, "Tanggal",
         "Tulis dengan urutan tahun-bulan-tanggal.",
@@ -835,14 +878,14 @@ def isi_formulir():
     langkah(
         3, "Kata kunci",
         "Hanya ambil postingan yang teks atau link-nya berisi kata tertentu.",
-        "Tekan Enter kalau mau semua postingan.",
+        "Wajib diisi untuk pencarian di semua chat." if wajib_kata else "Tekan Enter kalau mau semua postingan.",
         "",
         "Satu kata      beras",
         "Beberapa kata  beras, minyak goreng     (cukup salah satu yang cocok)",
         "Link           kompas.com",
         'Kata persis    "gas"                    (supaya "tugas" tidak ikut)',
     )
-    kata_kunci = tanya("Kata kunci", "", baca_kata_kunci)
+    kata_kunci = tanya("Kata kunci", "", baca_kata_wajib if wajib_kata else baca_kata_kunci)
     langkah(
         4, "Urutan di Excel",
         "1 = postingan paling lama di baris atas",
@@ -868,26 +911,574 @@ def isi_formulir():
     )
     folder = tanya("Folder", str(FOLDER_APP), baca_folder)
     return Pengaturan(
-        username=username, mulai=mulai, akhir=akhir, terbaru_dulu=terbaru_dulu,
+        **sumber, mulai=mulai, akhir=akhir, terbaru_dulu=terbaru_dulu,
         bersihkan=bersihkan, detail=detail, kata_kunci=kata_kunci, folder=folder,
     )
 
 
 def tampilkan_ringkasan(atur):
     kolom = "No, Judul, Link Postingan, Tanggal Publish"
+    if atur.akun:
+        kolom += ", Nama Chat, Pengirim"
     if atur.detail:
         kolom += ", Jenis, Jumlah Dilihat, Jumlah Reaksi, Diteruskan Dari, Link di Postingan"
     if atur.kata_kunci:
         kolom += ", Kata Kunci"
     layar.bersih("Periksa dulu")
-    layar.tulis(f"  Channel        @{atur.username}")
+    layar.tulis(f"  {'Chat   ' if atur.akun else 'Channel'}        {atur.nama_chat or '@' + atur.username}")
     layar.tulis(f"  Tanggal        {tanggal_jelas(atur.mulai)} sampai {tanggal_jelas(atur.akhir)}")
     layar.tulis(f"  Kata kunci     {', '.join(atur.kata_kunci) or 'Tidak ada, ambil semua postingan'}")
+    if atur.nama_chat == SEMUA_CHAT:
+        layar.tulis(f"  Cara mencari   {'Teliti' if atur.teliti else 'Cepat'}")
     layar.tulis(f"  Baris teratas  {'Postingan paling baru' if atur.terbaru_dulu else 'Postingan paling lama'}")
     layar.tulis(f"  Isi judul      {'Judulnya saja' if atur.bersihkan else 'Seluruh teks'}")
     layar.tulis(f"  Kolom Excel    {kolom}")
     layar.tulis(f"  Disimpan di    {atur.folder}")
     layar.tulis()
+
+
+class AkunTelegram:
+    def __init__(self):
+        self.klien = None
+        self.nama = ""
+        self.loop = None
+        self.stop = False
+
+    @property
+    def masuk(self):
+        return bool(self.klien and self.nama)
+
+    def jalankan(self, tugas, batas=None):
+        if not self.loop:
+            self.loop = asyncio.new_event_loop()
+            threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        masa = asyncio.run_coroutine_threadsafe(tugas, self.loop)
+        mulai = time.monotonic()
+        try:
+            while not masa.done():
+                if self.stop:
+                    raise Berhenti
+                if batas and time.monotonic() - mulai > batas:
+                    raise TimeoutError("Telegram terlalu lama menjawab")
+                time.sleep(0.02)
+        except BaseException:
+            masa.cancel()
+            raise
+        return masa.result()
+
+    def tunggu(self, detik, pesan=None):
+        batas = time.monotonic() + detik
+        while True:
+            if self.stop:
+                raise Berhenti
+            sisa = batas - time.monotonic()
+            if sisa <= 0:
+                return
+            if pesan:
+                menit, sekon = divmod(int(sisa), 60)
+                layar.status(f"{pesan} {menit:02d}:{sekon:02d}")
+            time.sleep(min(0.2, sisa))
+
+    def minta(self, buat_tugas):
+        from telethon import errors
+
+        gagal = 0
+        while True:
+            try:
+                return self.jalankan(buat_tugas(), DETIK_TUNGGU_HALAMAN * 2)
+            except errors.FloodWaitError as galat:
+                if galat.seconds > 3600:
+                    raise GagalRamah(
+                        f"Telegram membatasi akun ini selama {galat.seconds // 60 + 1} menit. Coba lagi setelah itu."
+                    )
+                layar.log(f"Telegram meminta jeda {galat.seconds} detik. Lanjut otomatis setelahnya.", "awas")
+                self.tunggu(galat.seconds + 1, "Menunggu jeda dari Telegram")
+            except errors.SessionPasswordNeededError:
+                raise
+            except errors.UnauthorizedError:
+                self.lepas()
+                raise GagalRamah("Login sudah tidak berlaku, mungkin dikeluarkan dari perangkat lain. Login lagi lewat menu 2.")
+            except (OSError, TimeoutError, asyncio.TimeoutError, errors.ServerError, errors.TimedOutError) as galat:
+                gagal += 1
+                if gagal > BATAS_GAGAL:
+                    raise GagalRamah(f"Telegram tidak bisa dihubungi. Sudah dicoba {BATAS_GAGAL} kali. ({type(galat).__name__})")
+                layar.log(f"Koneksi ke Telegram tersendat. Mencoba lagi ({gagal}/{BATAS_GAGAL})", "awas")
+                self.tunggu(min(30, 3 * gagal), "Menunggu sebelum mencoba lagi")
+                self.sambungkan()
+
+    def sambungkan(self):
+        try:
+            if self.klien and not self.klien.is_connected():
+                self.jalankan(self.klien.connect(), DETIK_TUNGGU_HALAMAN)
+        except (OSError, TimeoutError, asyncio.TimeoutError):
+            pass
+
+    def buat_klien(self, api_id, api_hash):
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+
+        async def buat():
+            return TelegramClient(
+                StringSession(), api_id, api_hash, device_model=NAMA_APP, app_version="1.0", lang_code="id",
+                receive_updates=False, flood_sleep_threshold=0, request_retries=2, connection_retries=3, timeout=15,
+            )
+
+        logging.getLogger("telethon").setLevel(logging.CRITICAL)
+        return self.jalankan(buat())
+
+    def login(self):
+        from telethon import errors, utils
+
+        api_id, api_hash = ambil_api()
+        self.klien = self.buat_klien(api_id, api_hash)
+        berhasil = False
+        try:
+            self.sambungkan()
+            if not self.klien.is_connected():
+                raise GagalRamah("Telegram tidak bisa dihubungi. Cek koneksi internet, lalu coba lagi.")
+            nomor = tanya("Nomor HP dengan kode negara, contoh +6281234567890", "", baca_nomor)
+            try:
+                kiriman = self.minta(lambda: self.klien.send_code_request(nomor))
+            except errors.ApiIdInvalidError:
+                FILE_API.unlink(missing_ok=True)
+                raise GagalRamah("api_id atau api_hash salah. Salin lagi dari https://my.telegram.org.")
+            except (errors.PhoneNumberInvalidError, errors.PhoneNumberUnoccupiedError):
+                raise GagalRamah("Nomor HP itu tidak dikenali Telegram. Cek lagi nomornya.")
+            except errors.PhoneNumberBannedError:
+                raise GagalRamah("Nomor HP itu diblokir oleh Telegram.")
+            layar.tulis()
+            layar.tulis("  Kode sudah dikirim. Cek chat resmi bernama Telegram di aplikasi Telegram Anda, atau SMS.")
+            saya = None
+            for _ in range(3):
+                kode = tanya("Kode", "", baca_kode)
+                try:
+                    saya = self.minta(lambda: self.klien.sign_in(nomor, kode, phone_code_hash=kiriman.phone_code_hash))
+                    break
+                except errors.SessionPasswordNeededError:
+                    saya = self.masukkan_password()
+                    break
+                except errors.PhoneCodeInvalidError:
+                    layar.tulis("  " + layar.cat("Kode salah, coba lagi", "93"))
+                except errors.PhoneCodeExpiredError:
+                    raise GagalRamah("Kode sudah kedaluwarsa. Ulangi login untuk mendapat kode baru.")
+            if not saya:
+                raise GagalRamah("Login dibatalkan karena salah tiga kali. Coba lagi nanti.")
+            self.nama = utils.get_display_name(saya) or nomor
+            berhasil = True
+            layar.log(f"Login berhasil sebagai {self.nama}", "ok")
+        except errors.RPCError as galat:
+            raise GagalRamah(f"Telegram menolak login ini ({type(galat).__name__}). Coba lagi nanti.")
+        finally:
+            if not berhasil:
+                self.keluar()
+
+    def masukkan_password(self):
+        from telethon import errors
+
+        layar.tulis("  Akun ini memakai verifikasi dua langkah. Password tidak terlihat saat diketik.")
+        for _ in range(3):
+            password = getpass.getpass("  Password: ")
+            if not password:
+                continue
+            try:
+                return self.minta(lambda: self.klien.sign_in(password=password))
+            except errors.PasswordHashInvalidError:
+                layar.tulis("  " + layar.cat("Password salah, coba lagi", "93"))
+        return None
+
+    def lepas(self):
+        klien, self.klien, self.nama = self.klien, None, ""
+        return klien
+
+    def keluar(self, batas=8):
+        masuk = bool(self.nama)
+        klien = self.lepas()
+        if not klien:
+            return True
+        self.stop = False
+
+        async def akhiri():
+            try:
+                if not klien.is_connected():
+                    await klien.connect()
+                return await klien.log_out() if await klien.is_user_authorized() else True
+            finally:
+                await klien.disconnect()
+
+        try:
+            return bool(self.jalankan(akhiri(), batas))
+        except (Exception, KeyboardInterrupt):
+            return not masuk
+
+    def daftar_chat(self):
+        layar.status("Membaca daftar chat...")
+
+        async def baca():
+            return [dialog async for dialog in self.klien.iter_dialogs(ignore_migrated=False)]
+
+        hasil = self.minta(baca)
+        layar.bersihkan_status()
+        return hasil
+
+
+akun = AkunTelegram()
+
+
+def baca_api_id(masukan):
+    if not re.fullmatch(r"\d{3,12}", masukan.strip()):
+        raise ValueError("api_id hanya berisi angka")
+    return int(masukan)
+
+
+def baca_api_hash(masukan):
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", masukan.strip()):
+        raise ValueError("api_hash berisi 32 huruf dan angka")
+    return masukan.strip().lower()
+
+
+def baca_nomor(masukan):
+    nomor = re.sub(r"[\s().-]", "", masukan)
+    if nomor.startswith("08"):
+        nomor = "+62" + nomor[1:]
+    if not re.fullmatch(r"\+?\d{8,15}", nomor):
+        raise ValueError("Nomor HP belum benar. Contoh: +6281234567890")
+    return "+" + nomor.lstrip("+")
+
+
+def baca_kode(masukan):
+    kode = re.sub(r"[\s-]", "", masukan)
+    if not re.fullmatch(r"\d{4,8}", kode):
+        raise ValueError("Kode hanya berisi angka")
+    return kode
+
+
+def ambil_api():
+    try:
+        data = json.loads(FILE_API.read_text(encoding="utf-8"))
+        return baca_api_id(str(data["api_id"])), baca_api_hash(str(data["api_hash"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    layar.tulis("  Butuh api_id dan api_hash milik Anda sendiri, gratis:")
+    layar.tulis("  1. Buka https://my.telegram.org dan login dengan nomor Telegram Anda.")
+    layar.tulis("  2. Pilih API development tools, lalu isi App title dan Short name bebas.")
+    layar.tulis("  3. Salin App api_id dan App api_hash ke sini.")
+    layar.tulis()
+    api_id = tanya("api_id", "", baca_api_id)
+    api_hash = tanya("api_hash", "", baca_api_hash)
+    if tanya("Simpan keduanya di komputer ini supaya tidak perlu diketik lagi? (y/t)", "y", baca_ya_tidak):
+        try:
+            FILE_API.write_text(json.dumps({"api_id": api_id, "api_hash": api_hash}), encoding="utf-8")
+        except OSError:
+            layar.log("api_id dan api_hash tidak bisa disimpan, jadi lain kali perlu diketik lagi", "awas")
+    layar.tulis()
+    return api_id, api_hash
+
+
+def jenis_chat(dialog):
+    if dialog.is_group:
+        return "Grup"
+    if dialog.is_channel:
+        return "Channel"
+    return "Bot" if getattr(dialog.entity, "bot", False) else "Chat pribadi"
+
+
+def baca_link_akun(pesan):
+    from telethon.tl import types
+
+    hasil = []
+    for entitas, teks in pesan.get_entities_text():
+        if isinstance(entitas, types.MessageEntityTextUrl):
+            hasil.append(entitas.url)
+        elif isinstance(entitas, types.MessageEntityUrl):
+            hasil.append(teks if re.match(r"[a-z][a-z0-9+.-]*://", teks, re.I) else f"https://{teks}")
+    pratinjau = getattr(pesan.media, "webpage", None)
+    hasil.append(getattr(pratinjau, "url", None))
+    for baris in getattr(pesan.reply_markup, "rows", None) or []:
+        hasil.extend(getattr(tombol, "url", None) for tombol in baris.buttons)
+    return list(dict.fromkeys(alamat for alamat in hasil if alamat))
+
+
+def jenis_pesan(pesan):
+    if pesan.grouped_id:
+        return "Album"
+    for jenis, ada in (
+        ("Polling", pesan.poll), ("Stiker", pesan.sticker), ("Pesan suara", pesan.voice),
+        ("Video", pesan.video or pesan.video_note or pesan.gif), ("Lokasi", pesan.geo or pesan.venue),
+        ("Kontak", pesan.contact), ("Foto", pesan.photo and not pesan.web_preview),
+        ("Dokumen", pesan.document and not pesan.web_preview),
+    ):
+        if ada:
+            return jenis
+    return "Teks" if pesan.message or not pesan.media else "Lainnya"
+
+
+def tautan_pesan(entitas, nomor):
+    from telethon.tl import types
+
+    if not isinstance(entitas, types.Channel):
+        return ""
+    nama = entitas.username or next((u.username for u in entitas.usernames or [] if u.active), "")
+    return f"{nama}/{nomor}" if nama else f"c/{entitas.id}/{nomor}"
+
+
+def asal_terusan(pesan):
+    from telethon import utils
+
+    kepala = pesan.fwd_from
+    if not kepala:
+        return ""
+    terusan = pesan.forward
+    entitas = getattr(terusan, "chat", None) or getattr(terusan, "sender", None)
+    return (utils.get_display_name(entitas) if entitas else "") or kepala.from_name or kepala.post_author or "Tidak diketahui"
+
+
+def ubah_pesan(pesan, dialog):
+    from telethon import utils
+
+    teks = pesan.message or ""
+    if not teks:
+        soal = getattr(getattr(pesan.media, "poll", None), "question", "")
+        teks = getattr(soal, "text", soal) or (pesan.file.name if pesan.file else "") or ""
+    pengirim = pesan.sender
+    nama_pengirim = "" if pesan.post or pengirim is None else utils.get_display_name(pengirim)
+    reaksi = pesan.reactions.results if pesan.reactions else None
+    return {
+        "nomor": pesan.id,
+        "tautan": tautan_pesan(dialog.entity, pesan.id),
+        "waktu": pesan.date.isoformat(),
+        "teks": teks,
+        "link": baca_link_akun(pesan),
+        "jenis": jenis_pesan(pesan),
+        "dilihat": pesan.views,
+        "reaksi": sum(r.count for r in reaksi) if reaksi else None,
+        "asal": asal_terusan(pesan),
+        "chat": dialog.name or "(tanpa nama)",
+        "pengirim": nama_pengirim or pesan.post_author or "",
+    }
+
+
+def gabung_album(lama, baru):
+    utama, lain = (baru, lama) if baru["nomor"] < lama["nomor"] else (lama, baru)
+    utama = dict(utama)
+    utama["teks"] = "\n".join(dict.fromkeys(teks for teks in (utama["teks"], lain["teks"]) if teks))
+    utama["link"] = list(dict.fromkeys(utama["link"] + lain["link"]))
+    for kunci in ("dilihat", "reaksi"):
+        nilai = [isi[kunci] for isi in (utama, lain) if isi[kunci] is not None]
+        utama[kunci] = max(nilai) if nilai else None
+    return utama
+
+
+class ScraperAkun:
+    def __init__(self, atur, dialog):
+        self.atur = atur
+        self.dialog = dialog
+        self.postingan = {}
+        self.dibaca = 0
+        self.lengkap = False
+
+    def minta_berhenti(self, *_):
+        if not akun.stop:
+            akun.stop = True
+            layar.log("Sedang berhenti dan menyimpan data, mohon tunggu.", "awas")
+
+    def baca_chat(self, dialog, cari=None, awalan=""):
+        from telethon.tl import types
+
+        batas = datetime.combine(self.atur.akhir + timedelta(days=1), datetime.min.time(), WIB)
+        nomor = 0
+        terkumpul = {}
+        try:
+            while True:
+                posisi = {"offset_id": nomor} if nomor else {"offset_date": batas}
+                halaman = akun.minta(
+                    lambda: akun.klien.get_messages(dialog.input_entity, limit=UKURAN_HALAMAN_AKUN, search=cari, **posisi)
+                )
+                if not halaman or (nomor and halaman[-1].id >= nomor):
+                    return
+                nomor = halaman[-1].id
+                self.dibaca += len(halaman)
+                for pesan in halaman:
+                    if isinstance(pesan, types.MessageService):
+                        continue
+                    if not self.atur.mulai <= pesan.date.astimezone(WIB).date() <= self.atur.akhir:
+                        continue
+                    posting = ubah_pesan(pesan, dialog)
+                    kunci = (dialog.id, "album", pesan.grouped_id) if pesan.grouped_id else (dialog.id, pesan.id)
+                    terkumpul[kunci] = gabung_album(terkumpul[kunci], posting) if kunci in terkumpul else posting
+                tanggal = halaman[-1].date.astimezone(WIB).date()
+                layar.status(f"{awalan}{self.dibaca} pesan dibaca | sampai {tanggal_jelas(tanggal)}")
+                if tanggal < self.atur.mulai:
+                    return
+                akun.tunggu(JEDA_AKUN)
+        finally:
+            for kunci, posting in terkumpul.items():
+                if not self.atur.kata_kunci or cari_kata(posting, self.atur.kata_kunci):
+                    self.postingan[kunci] = posting
+
+    def proses(self):
+        from telethon import errors
+
+        if self.dialog:
+            try:
+                self.baca_chat(self.dialog)
+            except errors.RPCError as galat:
+                raise GagalRamah(f"Chat ini tidak bisa dibaca ({type(galat).__name__}). Mungkin Anda sudah tidak ikut di dalamnya.")
+            self.lengkap = True
+            return
+        semua = [
+            d for d in akun.daftar_chat()
+            if (d.is_group or d.is_channel) and d.date and d.date.astimezone(WIB).date() >= self.atur.mulai
+        ]
+        layar.log(f"Mencari di {len(semua)} channel dan grup yang aktif pada rentang itu", "ok")
+        dilewati = []
+        for urutan, dialog in enumerate(semua, 1):
+            awalan = f"[{urutan}/{len(semua)}] {dialog.name[:30]}: "
+            sebelum = len(self.postingan)
+            layar.status(f"{awalan}mencari...")
+            try:
+                if self.atur.teliti:
+                    self.baca_chat(dialog, awalan=awalan)
+                else:
+                    for kata in self.atur.kata_kunci:
+                        self.baca_chat(dialog, kata.replace('"', ""), awalan)
+                        akun.tunggu(JEDA_AKUN)
+            except errors.RPCError as galat:
+                dilewati.append(dialog.name)
+                layar.log(f"{dialog.name} dilewati karena tidak bisa dibaca ({type(galat).__name__})", "awas")
+            if len(self.postingan) > sebelum:
+                layar.log(f"{dialog.name}: {len(self.postingan) - sebelum} pesan cocok", "ok")
+            akun.tunggu(JEDA_AKUN)
+        self.lengkap = not dilewati
+
+    def jalankan(self):
+        akun.stop = False
+        sebelumnya = signal.signal(signal.SIGINT, self.minta_berhenti)
+        try:
+            self.proses()
+        except Berhenti:
+            layar.log("Proses dihentikan.", "awas")
+        except GagalRamah as galat:
+            layar.log(str(galat), "gagal")
+        except Exception:
+            catat_error()
+            layar.log(f"Terjadi masalah tak terduga. Rinciannya ada di {FILE_ERROR}", "gagal")
+        akun.stop = False
+        try:
+            if not self.postingan:
+                layar.log("Tidak ada pesan yang cocok" + ("" if self.lengkap else ", tetapi pencarian belum lengkap"), "awas")
+                return self.lengkap, None
+            berkas = ekspor_excel(self.atur, self.postingan)
+            layar.log(f"{len(self.postingan)} pesan disimpan ke:", "ok")
+            layar.tulis(f"          {berkas}")
+            if not self.lengkap:
+                layar.log("Hasil ini belum lengkap.", "awas")
+            return self.lengkap, berkas
+        except Exception:
+            catat_error()
+            layar.log(f"Excel gagal dibuat. Rinciannya ada di {FILE_ERROR}", "gagal")
+            return False, None
+        finally:
+            signal.signal(signal.SIGINT, sebelumnya)
+
+
+def pilih_chat():
+    semua = akun.daftar_chat()
+    cocok = semua
+    while True:
+        layar.bersih("Langkah 1 dari 7: Pilih chat")
+        tampil = cocok[:JUMLAH_CHAT_DITAMPILKAN]
+        for nomor, dialog in enumerate(tampil, 1):
+            layar.tulis(f"  {nomor:>3}  {dialog.name or '(tanpa nama)'}  ({jenis_chat(dialog)})")
+        if not tampil:
+            layar.tulis("  " + layar.cat("Tidak ada chat dengan nama itu.", "93"))
+        if len(cocok) > len(tampil):
+            layar.tulis(f"       dan {len(cocok) - len(tampil)} chat lain")
+        layar.tulis()
+        layar.tulis("  Ketik nomornya untuk memilih, atau ketik sebagian nama untuk mencari.")
+        layar.tulis("  Tekan Enter untuk menampilkan semuanya, atau 0 untuk kembali.")
+        layar.tulis()
+        jawaban = input("  Chat: ").strip()
+        if jawaban == "0":
+            return None
+        if jawaban.isdigit() and 1 <= int(jawaban) <= len(tampil):
+            return tampil[int(jawaban) - 1]
+        cari = jawaban.lower().lstrip("@")
+        cocok = [
+            d for d in semua
+            if cari in (d.name or "").lower() or cari in (getattr(d.entity, "username", None) or "").lower()
+        ]
+
+
+def nama_berkas_aman(nama):
+    return re.sub(r"[^\w]+", "-", nama).strip("-_")[:40] or "chat"
+
+
+def pastikan_login():
+    if akun.masuk:
+        return
+    layar.bersih("Login Telegram")
+    siapkan_paket("telethon")
+    akun.stop = False
+    akun.login()
+
+
+def menu_akun():
+    pastikan_login()
+    layar.bersih(f"Ambil dari akun {akun.nama}")
+    layar.tulis("  1  Pilih satu channel, grup, atau chat")
+    layar.tulis("  2  Cari kata kunci di semua channel dan grup")
+    layar.tulis("  3  Keluar dari akun ini")
+    layar.tulis("  0  Kembali")
+    layar.tulis()
+    pilihan = tanya("Ketik angka pilihan", "0", baca_pilihan_akun)
+    if pilihan == "0":
+        return
+    if pilihan == "3":
+        layar.log(*(("Akun sudah dikeluarkan", "ok") if akun.keluar() else (PESAN_GAGAL_KELUAR, "awas")))
+        tunggu_enter()
+        return
+    dialog = None
+    teliti = True
+    if pilihan == "1":
+        dialog = pilih_chat()
+        if not dialog:
+            return
+        nama = dialog.name or "(tanpa nama)"
+    else:
+        nama = SEMUA_CHAT
+        langkah(
+            1, "Cara mencari",
+            "1 = cepat, memakai pencarian Telegram. Potongan kata dan link di balik",
+            "    tulisan bisa terlewat.",
+            "2 = teliti, membaca semua pesan pada rentang tanggal. Bisa lama kalau",
+            "    chat-nya banyak.",
+            "",
+            "Chat pribadi tidak ikut dicari.",
+        )
+        teliti = tanya("Ketik 1 atau 2", "1", baca_urutan)
+    atur = isi_formulir({"username": nama_berkas_aman(nama), "akun": True, "nama_chat": nama, "teliti": teliti})
+    konfirmasi_dan_ambil(atur, lambda: ScraperAkun(atur, dialog).jalankan())
+
+
+def baca_pilihan_akun(jawaban):
+    if jawaban not in ("0", "1", "2", "3"):
+        raise ValueError("Ketik 1, 2, 3, atau 0")
+    return jawaban
+
+
+def saat_jendela_ditutup(kejadian):
+    if kejadian in (2, 5, 6):
+        akun.keluar(4)
+        return True
+    return False
+
+
+def pasang_penutup():
+    if os.name != "nt":
+        return None
+    penangan = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)(saat_jendela_ditutup)
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(penangan, True)
+    return penangan
 
 
 def mulai_scraping(atur):
@@ -903,11 +1494,17 @@ def tunggu_enter():
 
 def menu_scraping():
     atur = isi_formulir()
+    konfirmasi_dan_ambil(atur, lambda: mulai_scraping(atur))
+
+
+def konfirmasi_dan_ambil(atur, ambil):
     tampilkan_ringkasan(atur)
     if not tanya("Sudah benar? y = mulai, t = kembali ke menu", "y", baca_ya_tidak):
         return
-    layar.bersih(f"Mengambil @{atur.username}, {tanggal_jelas(atur.mulai)} sampai {tanggal_jelas(atur.akhir)}")
-    _, berkas = mulai_scraping(atur)
+    layar.bersih(f"Mengambil {atur.nama_chat or '@' + atur.username}, {tanggal_jelas(atur.mulai)} sampai {tanggal_jelas(atur.akhir)}")
+    if atur.akun:
+        layar.log("Mau berhenti? Tekan Ctrl+C. Data yang sudah terkumpul tetap disimpan.")
+    _, berkas = ambil()
     layar.tulis()
     if berkas and tanya("Buka file Excel sekarang? (y/t)", "y", baca_ya_tidak):
         try:
@@ -929,8 +1526,9 @@ def menu():
     pesan = ""
     while True:
         layar.bersih(NAMA_APP)
-        layar.tulis("  1  Ambil postingan")
-        layar.tulis("  2  Panduan singkat")
+        layar.tulis("  1  Ambil dari channel publik (tanpa login)")
+        layar.tulis(f"  2  Ambil dari akun saya ({'login sebagai ' + akun.nama if akun.masuk else 'perlu login'})")
+        layar.tulis("  3  Panduan singkat")
         layar.tulis("  0  Keluar")
         layar.tulis()
         if pesan:
@@ -942,9 +1540,9 @@ def menu():
             return
         if pilihan == "0":
             return
-        aksi = {"1": menu_scraping, "2": menu_panduan}.get(pilihan)
+        aksi = {"1": menu_scraping, "2": menu_akun, "3": menu_panduan}.get(pilihan)
         if not aksi:
-            pesan = "Ketik 1, 2, atau 0"
+            pesan = "Ketik 1, 2, 3, atau 0"
             continue
         try:
             try:
@@ -952,13 +1550,13 @@ def menu():
             except GagalRamah as galat:
                 layar.log(str(galat), "gagal")
                 tunggu_enter()
-            except (KeyboardInterrupt, EOFError):
+            except (KeyboardInterrupt, EOFError, Berhenti):
                 raise
             except Exception:
                 catat_error()
                 layar.log(f"Terjadi masalah. Rinciannya ada di {FILE_ERROR}", "gagal")
                 tunggu_enter()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Berhenti):
             pesan = "Dibatalkan"
         except EOFError:
             return
@@ -1013,6 +1611,7 @@ def utama():
 
 
 if __name__ == "__main__":
+    penangan_tutup = pasang_penutup()
     try:
         kode_keluar = utama()
     except KeyboardInterrupt:
@@ -1025,4 +1624,12 @@ if __name__ == "__main__":
         except (EOFError, KeyboardInterrupt):
             pass
         kode_keluar = 1
+    if akun.klien:
+        layar.tulis("  Mengeluarkan akun Telegram...")
+        if not akun.keluar():
+            layar.log(PESAN_GAGAL_KELUAR, "awas")
+            try:
+                input("  Tekan Enter untuk menutup: ")
+            except (EOFError, KeyboardInterrupt):
+                pass
     sys.exit(kode_keluar)

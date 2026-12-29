@@ -1,0 +1,59 @@
+PANDUAN PEMAKAIAN - INSTAGRAM POST SCRAPER
+==========================================
+
+Aplikasi ini mengambil postingan (foto, carousel, reels) dari sebuah akun
+Instagram berdasarkan rentang tanggal lalu menyimpannya ke Excel (.xlsx).
+
+  Dengan login  : semua postingan dalam rentang tanggal.
+  Tanpa login   : hanya sekitar 12 postingan terbaru dari akun publik.
+                  Ini batasan dari Instagram, bukan dari aplikasi.
+
+
+TAHAP 1 - AMBIL COOKIE SESI
+---------------------------
+1. Buka https://www.instagram.com di browser harian yang SUDAH login.
+2. Tekan F12.
+3. Buka daftar Cookies:
+   - Chrome / Edge : tab Application -> Cookies -> https://www.instagram.com
+   - Firefox       : tab Storage -> Cookies -> https://www.instagram.com
+4. Salin isi kolom Value dari cookie bernama sessionid.
+
+
+TAHAP 2 - MASUKKAN SESI KE APLIKASI
+-----------------------------------
+1. Klik dua kali run.bat.
+2. Ketik 2 (Import / cek sesi login Instagram), lalu 1.
+3. Tempel nilai sessionid -> Enter.
+4. Tunggu sampai muncul "[OK] Sesi login Instagram aktif dan valid".
+   Sesi dipakai sampai aplikasi ditutup.
+
+
+TAHAP 3 - AMBIL POSTINGAN KE EXCEL
+----------------------------------
+1. Di menu utama, ketik 1.
+2. Jawab 6 pertanyaan: akun, tanggal (YYYY-MM-DD), urutan, isi judul,
+   kolom detail (jenis, suka, komentar), dan folder.
+3. Ketik y untuk mulai. Biarkan jendela browser terbuka sampai selesai.
+   Nama file: laporan_ig_<akun>_<tgl_mulai>_sd_<tgl_akhir>.xlsx
+
+
+LEWAT TERMINAL (OPSIONAL)
+-------------------------
+run.bat namaakun --mulai 2026-01-01 --akhir 2026-03-31 --detail
+run.bat namaakun --tanpa-login
+run.bat --help
+
+
+CATATAN PENTING
+---------------
+- Pemakaian pertama di laptop baru butuh internet untuk memasang komponen.
+- Berhenti di tengah jalan: tekan Ctrl+C. Data yang terkumpul tetap dibuatkan
+  Excel. Untuk melanjutkan, isi akun dan tanggal yang sama.
+- Kalau Instagram membatasi akses, aplikasi menunggu 15 menit lalu lanjut.
+- Pengambilan otomatis bisa membuat Instagram meminta verifikasi atau
+  membatasi akun yang dipakai login. Sebaiknya jangan pakai akun utama, dan
+  jangan mengambil banyak akun sekaligus.
+- Kolom suka kosong berarti pemilik akun menyembunyikan jumlahnya.
+- Sesi login dihapus otomatis saat aplikasi ditutup. Hasil Excel dan folder
+  checkpoint tidak dihapus.
+- JANGAN BAGIKAN nilai sessionid ke siapa pun.

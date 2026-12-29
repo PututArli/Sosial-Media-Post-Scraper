@@ -1,0 +1,70 @@
+PANDUAN PEMAKAIAN - TWITTER / X POST SCRAPER
+==============================================
+
+Aplikasi ini mengambil postingan publik dari sebuah akun X (Twitter)
+berdasarkan rentang tanggal lalu menyimpannya ke file Excel (.xlsx).
+
+Supaya tidak kena limit/blokir login dari X, pakai sesi login dari
+browser harian kamu (Chrome/Edge/Firefox) yang sudah login ke X.
+
+
+TAHAP 1 - AMBIL COOKIE SESI
+------------------------------------------
+1. Buka https://x.com di browser harian (Chrome, Edge, atau Firefox)
+   yang SUDAH login ke akun X kamu.
+2. Tekan tombol F12 untuk membuka DevTools.
+3. Buka daftar Cookies:
+   - Chrome / Edge : tab Application (atau klik >>) -> Cookies -> https://x.com
+   - Firefox       : tab Storage -> Cookies -> https://x.com
+4. Cari dua nama cookie berikut, lalu salin isi kolom Value-nya:
+   - auth_token  (wajib)
+   - ct0         (disarankan)
+
+
+TAHAP 2 - MASUKKAN SESI KE APLIKASI
+-----------------------------------
+1. Klik dua kali run.bat.
+2. Di menu utama, ketik 2 (Import / cek sesi login X) lalu tekan Enter.
+3. Ketik 1 (Tempel cookie auth_token + ct0) lalu tekan Enter.
+4. Tempel nilai auth_token -> Enter.
+5. Tempel nilai ct0 -> Enter.
+6. Tunggu sebentar, browser akan mengecek otomatis ke x.com/home.
+   Jika muncul "[OK] Sesi login X aktif dan valid", sesi bisa dipakai
+   sampai aplikasi ditutup.
+7. Tekan Enter untuk kembali ke menu utama.
+
+
+TAHAP 3 - AMBIL POSTINGAN KE EXCEL
+----------------------------------
+1. Di menu utama, ketik 1 (Ambil postingan) lalu tekan Enter.
+2. Jawab 6 pertanyaan singkat:
+   - Akun X       : @namaakun atau https://x.com/namaakun
+   - Tanggal      : format YYYY-MM-DD (contoh: 2026-01-01 sampai 2026-03-31)
+   - Urutan       : 1 = paling lama di atas, 2 = paling baru di atas
+   - Isi judul    : y = judul saja, t = seluruh teks postingan
+   - Link berita  : y = tambah kolom link berita, t = tidak perlu
+   - Folder       : tekan Enter untuk simpan di folder aplikasi ini
+3. Di layar ringkasan, ketik y lalu Enter.
+4. Biarkan jendela browser tetap terbuka sampai proses selesai.
+   File Excel tersimpan dengan nama:
+   laporan_x_<akun>_<tgl_mulai>_sd_<tgl_akhir>.xlsx
+
+
+CATATAN PENTING
+---------------
+- Instalasi otomatis: Saat pertama kali dijalankan di laptop baru (walau belum
+  ada Python atau library apa pun), run.bat akan otomatis mengunduh dan
+  memasang Python 3.13, membuat .venv, memasang playwright & openpyxl, serta
+  menyiapkan browser jika Edge/Chrome belum ada. Pastikan ada koneksi internet
+  pada pemakaian pertama.
+- Mode cepat otomatis aktif setelah login: gambar, video, dan font dilewati
+  supaya pengambilan teks/judul jauh lebih ringan dan cepat.
+- Berhenti di tengah jalan: tekan Ctrl+C di jendela terminal. Progres aman
+  di folder checkpoint dan data yang sudah terkumpul tetap dibuatkan Excel.
+  Untuk melanjutkan, jalankan lagi dengan akun dan tanggal yang sama.
+- Jika X membatasi akses sementara (rate limit), tunggu saja — aplikasi
+  akan otomatis menunggu lalu lanjut sendiri.
+- Jika suatu hari sesi expired / ditolak X (401/403), ulangi Tahap 1 dan 2.
+- Sesi login dan cache dihapus otomatis saat aplikasi ditutup. Ulangi Tahap 2
+  setiap kali membuka aplikasi. Hasil Excel dan folder checkpoint tidak dihapus.
+- JANGAN BAGIKAN nilai auth_token atau ct0 ke siapa pun.

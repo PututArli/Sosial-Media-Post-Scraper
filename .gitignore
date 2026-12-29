@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+sesi_browser*/
+checkpoint/
+*.xlsx
+*.log
+*.json
+*.tmp
+cookie*.txt

@@ -479,6 +479,7 @@ class Checkpoint:
         self.kursor = ""
         self.batas_atas = ""
         self.tuntas = False
+        self.dicek = ""
         if not self.berkas.exists():
             return
         try:
@@ -491,6 +492,7 @@ class Checkpoint:
             self.kursor = str(data["kursor"])
             self.batas_atas = str(data["batas_atas"])
             self.tuntas = bool(data["tuntas"] and self.batas_atas)
+            self.dicek = str(data.get("dicek") or "")
         except (ValueError, KeyError, TypeError, AttributeError):
             self.postingan = {}
             cadangan = self.berkas.with_suffix(f".rusak_{int(time.time())}")
@@ -501,6 +503,7 @@ class Checkpoint:
         isi = json.dumps(
             {
                 "tuntas": self.tuntas, "kursor": self.kursor, "batas_atas": self.batas_atas,
+                "dicek": self.dicek,
                 "postingan": self.postingan,
             },
             ensure_ascii=False,
@@ -893,6 +896,8 @@ class Scraper:
                 cp.batas_atas = cp.batas_atas or terbaru
                 cp.kursor = "" if habis else berikut
                 cp.tuntas = habis
+            if cp.tuntas and not menyusul:
+                cp.dicek = hari_ini().isoformat()
             cp.simpan()
             if cp.tuntas and not menyusul:
                 return True
@@ -993,7 +998,7 @@ class Scraper:
         cp = self.checkpoint
         if cp.postingan or cp.tuntas:
             layar.log(f"Melanjutkan proses sebelumnya: {len(cp.postingan)} postingan sudah tersimpan", "ok")
-        if cp.tuntas and self.atur.akhir < hari_ini():
+        if cp.tuntas and cp.dicek > self.atur.akhir.isoformat():
             layar.log("Rentang ini sudah pernah diambil lengkap, langsung membuat Excel", "ok")
             self.lengkap = True
             return
